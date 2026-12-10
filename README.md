@@ -1,6 +1,9 @@
-# File Hasher
+# File Hasher / Integrity Monitor
 
-A small Python tool that prints the SHA-256 hash of every file in a folder. If even one character in a file changes, its hash changes, so this is the basic idea behind file integrity monitoring.
+A small Python tool that fingerprints every file in a folder (including subfolders) with SHA-256. If even one character in a file changes, its hash changes.
+
+- **Week 1:** print the hash of every file.
+- **Week 2:** save a **baseline** of all hashes, then **check** the folder against it to report **added, modified and deleted** files. This is how file integrity monitors work.
 
 ## Legal and Ethical Note
 
@@ -8,28 +11,63 @@ A small Python tool that prints the SHA-256 hash of every file in a folder. If e
 
 ## How to Run
 
-Requires Python 3 (no extra packages).
+Requires Python 3. Tests need pytest (`pip install pytest`).
 
 ```
-python hasher.py
+python hasher.py hash                 # Week 1: print every file's hash
+python hasher.py baseline             # Week 2: save hashes to baseline.json
+python hasher.py check                # Week 2: compare the folder to the baseline
 ```
 
-Options:
+Options: `--folder other_folder`, `--baseline other.json`, and `--algo sha1` (for `hash` and `baseline`).
+`check` automatically uses the same algorithm the baseline was created with.
+
+`check` exits with code 0 when nothing changed and 1 when something changed (or on error), so other programs can react to it.
+
+## Week 2 Demo
+
+1. `python hasher.py baseline` saves the starting fingerprints.
+2. `python hasher.py check` prints `No changes detected.`
+3. In `test_folder`: add a new file, edit one letter in another, and delete a third.
+4. `python hasher.py check` again. You get three separate sections:
 
 ```
-python hasher.py --folder other_folder   # hash a different folder
-python hasher.py --algo sha1             # use SHA-1 instead of SHA-256
+ADDED (1)
+  + file6.txt  (size 9 bytes, modified 2026-12-07 13:16:30)
+MODIFIED (1)
+  ~ file2.txt
+      size: 21 -> 21 bytes
+      time: ... -> ...
+      hash: a3e15e4b4bed5d31... -> a776df3b59373092...
+DELETED (1)
+  - file5.txt  (was 31 bytes)
 ```
+
+## Run the Tests
+
+```
+python -m pytest -v
+```
+
+The 11 tests use pytest's `tmp_path` fixture (a fresh temporary folder per test) so they never touch your real `test_folder`. They cover added, modified and deleted files, unchanged folders, subfolders, the JSON round trip, a moved folder, exit codes, and a missing baseline.
 
 ## How It Works
 
-- `hash_file(path)` opens a file in binary mode (`'rb'`) and feeds it to the hash function in 4096-byte chunks, so it works on any file type and uses little memory, even for huge files.
-- `hash_folder(folder)` loops over every file in the folder and prints `hash  filename`.
-- Missing or unreadable files print a warning instead of crashing the script.
+- `hash_file(path)` opens a file in binary mode (`'rb'`) and feeds it to the hash function in 4096-byte chunks, so it works on any file type and uses little memory.
+- `build_snapshot(folder)` uses `os.walk` to visit every folder and subfolder and builds a dictionary: `relative path -> {hash, size, mtime}`. Paths are relative (e.g. `notes/sub.txt`), so the baseline still works if the folder is moved.
+- `save_baseline` / `load_baseline` store and read that dictionary as JSON (`baseline.json`).
+- `compare_snapshots(old, new)` uses set operations on the file paths:
+  - added = `new_paths - old_paths`
+  - deleted = `old_paths - new_paths`
+  - modified = paths in both whose hashes differ
+- Missing, unreadable or corrupted files print a warning instead of crashing.
+- Stretch goal: size and modified time are recorded and shown in the change report.
 
-## Try It Yourself
+Note: a file whose content changes always gets a new hash. Size and time are only extra detail, because they can be faked, while a changed hash cannot be hidden.
 
-1. Run `python hasher.py` and note the hashes.
+## Try It Yourself (Week 1)
+
+1. Run `python hasher.py hash` and note the hashes.
 2. Run it again. The hashes are identical because nothing changed.
 3. Open `test_folder/file1.txt`, change one character, save, and run again. Only that file's hash changes.
 4. Compare with your system's own tool:
