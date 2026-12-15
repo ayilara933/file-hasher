@@ -1,0 +1,12 @@
+{
+  "interval": 5,
+  "ignore": [
+    "*.tmp",
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    "*.log",
+    "baseline.json",
+    "filewatch.json"
+  ]
+}

@@ -1,0 +1,3 @@
+2026-12-15 14:20:29,219 | INFO | Monitor started on 'test_folder' every 2.0s (starting from the folder's current state). Ignoring: *.tmp, .git, __pycache__, .pytest_cache, *.log, baseline.json, filewatch.json
+2026-12-15 14:21:19,332 | INFO | MODIFIED: file1.txt (size 30 -> 30 bytes, hash ed053c28e90f... -> 77203f8c6d1c...)
+2026-12-15 14:22:34,166 | INFO | Monitor stopped by user (Ctrl+C).

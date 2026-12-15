@@ -1,9 +1,10 @@
-# File Hasher / Integrity Monitor
+# File Integrity Monitor
 
-A small Python tool that fingerprints every file in a folder (including subfolders) with SHA-256. If even one character in a file changes, its hash changes.
+A small Python tool that fingerprints every file in a folder (including subfolders) with SHA-256. If even one character in a file changes, its hash changes. Over three weeks it grew into a real monitor:
 
 - **Week 1:** print the hash of every file.
-- **Week 2:** save a **baseline** of all hashes, then **check** the folder against it to report **added, modified and deleted** files. This is how file integrity monitors work.
+- **Week 2:** save a **baseline** of all hashes, then **check** the folder to report **added, modified and deleted** files.
+- **Week 3:** **watch** the folder continuously, log every change with a timestamp, show an alert, ignore noisy files, survive errors, and sign the baseline with an HMAC.
 
 ## Legal and Ethical Note
 
@@ -11,37 +12,88 @@ A small Python tool that fingerprints every file in a folder (including subfolde
 
 ## How to Run
 
-Requires Python 3. Tests need pytest (`pip install pytest`).
+Requires Python 3. Tests need pytest (`pip install pytest`). On Windows, use `py` instead of `python` if `python` is not found.
 
 ```
 python hasher.py hash                 # Week 1: print every file's hash
 python hasher.py baseline             # Week 2: save hashes to baseline.json
 python hasher.py check                # Week 2: compare the folder to the baseline
+python hasher.py watch                # Week 3: monitor continuously (Ctrl+C to stop)
 ```
 
-Options: `--folder other_folder`, `--baseline other.json`, and `--algo sha1` (for `hash` and `baseline`).
-`check` automatically uses the same algorithm the baseline was created with.
+Options:
 
-`check` exits with code 0 when nothing changed and 1 when something changed (or on error), so other programs can react to it.
+| Option | Used with | Meaning |
+|---|---|---|
+| `--folder NAME` | all | folder to monitor (default `test_folder`) |
+| `--config FILE` | all | config file with the ignore list (default `filewatch.json`) |
+| `--baseline FILE` | baseline, check, watch | baseline file (default `baseline.json`) |
+| `--algo sha1` | hash, baseline | use SHA-1 instead of SHA-256 |
+| `--interval N` | watch | seconds between checks (default from config: 5) |
+| `--log-file FILE` | watch | log file (default `filewatch.log`) |
+| `--fresh` | watch | ignore the baseline and start from the folder's current state |
 
-## Week 2 Demo
+`check` exits with code 0 when nothing changed and 1 when something changed (or on error).
 
-1. `python hasher.py baseline` saves the starting fingerprints.
-2. `python hasher.py check` prints `No changes detected.`
-3. In `test_folder`: add a new file, edit one letter in another, and delete a third.
-4. `python hasher.py check` again. You get three separate sections:
+## Week 3: Watch Mode
 
 ```
-ADDED (1)
-  + file6.txt  (size 9 bytes, modified 2026-12-07 13:16:30)
-MODIFIED (1)
-  ~ file2.txt
-      size: 21 -> 21 bytes
-      time: ... -> ...
-      hash: a3e15e4b4bed5d31... -> a776df3b59373092...
-DELETED (1)
-  - file5.txt  (was 31 bytes)
+python hasher.py watch --interval 2
 ```
+
+- Every N seconds the folder is scanned again and compared with the previous scan.
+- Each change is written to `filewatch.log` with a timestamp and also shown on screen as a coloured alert (green = added, yellow = modified, red = deleted, plus a terminal beep).
+- If a `baseline.json` exists, watch starts from it, so changes made while the monitor was off are reported straight away. Use `--fresh` to start from the current state instead.
+- **Ctrl+C** stops it cleanly with no error message.
+
+Example screen output:
+
+```
+[12:10:48] !!! ALERT: change detected !!!
+  ~ MODIFIED  file1.txt
+[12:10:50] !!! ALERT: change detected !!!
+  + ADDED     brand_new.txt
+  - DELETED   file3.txt
+```
+
+Example `filewatch.log`:
+
+```
+2026-12-10 12:10:48,918 | INFO | MODIFIED: file1.txt (size 30 -> 35 bytes, hash ed053c28e90f... -> e4143a6497fc...)
+2026-12-10 12:10:50,919 | INFO | ADDED: brand_new.txt (size 4 bytes)
+2026-12-10 12:10:50,919 | INFO | DELETED: file3.txt (was 43 bytes)
+```
+
+### Ignore list (`filewatch.json`)
+
+```json
+{
+  "interval": 5,
+  "ignore": ["*.tmp", ".git", "__pycache__", "*.log", "baseline.json", "filewatch.json"]
+}
+```
+
+Patterns use `fnmatch` wildcards. A pattern matches a file name (`*.tmp`), a path (`notes/*.txt`), or any folder name along the way (`.git` ignores everything inside any `.git` folder). Ignored files never produce alerts. Editors often save by writing a temporary file first, which is why `*.tmp` is ignored by default.
+
+### Error handling
+
+- **Permission denied** or an unreadable folder: a warning is logged and the monitor keeps running. A file that is locked right now is **not** reported as deleted; its previous fingerprint is kept until it can be read again.
+- **File disappears during a scan:** logged and skipped, no crash.
+- **Broken config file:** a warning is shown and safe defaults are used.
+
+### Stretch goal: signed baseline (HMAC)
+
+An attacker who can edit `baseline.json` could hide their changes by editing the baseline too. To stop this, set a secret key before creating and checking the baseline:
+
+```
+set FILEWATCH_KEY=my-secret-key          (Windows cmd)
+$env:FILEWATCH_KEY="my-secret-key"       (Windows PowerShell)
+export FILEWATCH_KEY=my-secret-key       (Linux/macOS)
+python hasher.py baseline
+python hasher.py check
+```
+
+The baseline is saved with an **HMAC** (a hash that also needs the secret key). If anyone edits the file, or the key is wrong, `check` and `watch` print `BASELINE SIGNATURE INVALID` and refuse to trust it. Without the key an attacker cannot create a valid signature.
 
 ## Run the Tests
 
@@ -49,31 +101,20 @@ DELETED (1)
 python -m pytest -v
 ```
 
-The 11 tests use pytest's `tmp_path` fixture (a fresh temporary folder per test) so they never touch your real `test_folder`. They cover added, modified and deleted files, unchanged folders, subfolders, the JSON round trip, a moved folder, exit codes, and a missing baseline.
+25 tests cover everything above. They use pytest's `tmp_path` fixture (a fresh temporary folder per test) and a fake `sleep`, so they run instantly and never touch your real `test_folder`.
 
 ## How It Works
 
-- `hash_file(path)` opens a file in binary mode (`'rb'`) and feeds it to the hash function in 4096-byte chunks, so it works on any file type and uses little memory.
-- `build_snapshot(folder)` uses `os.walk` to visit every folder and subfolder and builds a dictionary: `relative path -> {hash, size, mtime}`. Paths are relative (e.g. `notes/sub.txt`), so the baseline still works if the folder is moved.
-- `save_baseline` / `load_baseline` store and read that dictionary as JSON (`baseline.json`).
-- `compare_snapshots(old, new)` uses set operations on the file paths:
-  - added = `new_paths - old_paths`
-  - deleted = `old_paths - new_paths`
-  - modified = paths in both whose hashes differ
-- Missing, unreadable or corrupted files print a warning instead of crashing.
-- Stretch goal: size and modified time are recorded and shown in the change report.
-
-Note: a file whose content changes always gets a new hash. Size and time are only extra detail, because they can be faked, while a changed hash cannot be hidden.
-
-## Try It Yourself (Week 1)
-
-1. Run `python hasher.py hash` and note the hashes.
-2. Run it again. The hashes are identical because nothing changed.
-3. Open `test_folder/file1.txt`, change one character, save, and run again. Only that file's hash changes.
-4. Compare with your system's own tool:
-   - Windows: `certutil -hashfile test_folder\file1.txt SHA256`
-   - Linux/macOS: `sha256sum test_folder/file1.txt`
+- `hash_file(path)` reads a file in 4096-byte chunks (binary mode) and returns its hash.
+- `build_snapshot(folder)` uses `os.walk` to visit every folder and subfolder and builds a dictionary `relative path -> {hash, size, mtime}`. Paths are relative so a baseline still works if the folder is moved.
+- `compare_snapshots(old, new)` uses set operations on the file paths: added = `new - old`, deleted = `old - new`, modified = in both with a different hash.
+- `watch_folder(...)` repeats scan, compare, log and alert in a loop until Ctrl+C.
+- `logging` writes timestamped lines to `filewatch.log`; warnings also appear on screen.
 
 ## Why SHA-256 Is Preferred Over SHA-1
 
-SHA-1 is considered broken. In 2017 researchers (the SHAttered attack) produced two different files with the same SHA-1 hash, called a collision. This means an attacker could craft a malicious file that has the same SHA-1 hash as a trusted one and fool an integrity check. SHA-256 produces a longer 256-bit hash, has no known practical collision attacks, and is the current standard. SHA-1 is kept in this tool only for comparison and learning.
+SHA-1 is considered broken. In 2017 researchers (the SHAttered attack) produced two different files with the same SHA-1 hash, called a collision. An attacker could craft a malicious file with the same SHA-1 hash as a trusted one and fool an integrity check. SHA-256 has a longer 256-bit hash, has no known practical collision attacks, and is the current standard. SHA-1 is kept in this tool only for comparison and learning.
+
+## Limitations
+
+This tool polls (re-scans) on a timer, so a change that is made and reverted between two scans is missed, and large folders take longer to scan. A real production monitor would also protect the log file and run as a protected service. This is a learning project.
